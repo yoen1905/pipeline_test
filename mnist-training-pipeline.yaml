@@ -1,0 +1,93 @@
+# PIPELINE DEFINITION
+# Name: mnist-training-pipeline
+# Inputs:
+#    batch_size: int [Default: 32.0]
+#    learning_rate: float [Default: 0.001]
+components:
+  comp-train-op:
+    executorLabel: exec-train-op
+    inputDefinitions:
+      parameters:
+        batch_size:
+          parameterType: NUMBER_INTEGER
+        learning_rate:
+          parameterType: NUMBER_DOUBLE
+deploymentSpec:
+  executors:
+    exec-train-op:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_op
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_op(learning_rate: float, batch_size: int):\n    import\
+          \ tensorflow as tf\n    import os\n\n    # \uB85C\uADF8 \uC800\uC7A5 \uACBD\
+          \uB85C\n    log_dir = \"/mnt/logs\"\n    os.makedirs(log_dir, exist_ok=True)\n\
+          \n    # \uAC04\uB2E8\uD55C \uBAA8\uB378 \uD559\uC2B5 (MNIST \uC608\uC2DC\
+          )\n    (x_train, y_train), _ = tf.keras.datasets.mnist.load_data()\n   \
+          \ x_train = x_train / 255.0\n\n    model = tf.keras.Sequential([\n     \
+          \   tf.keras.layers.Flatten(input_shape=(28, 28)),\n        tf.keras.layers.Dense(128,\
+          \ activation='relu'),\n        tf.keras.layers.Dropout(0.2),\n        tf.keras.layers.Dense(10,\
+          \ activation='softmax')\n    ])\n\n    model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate),\n\
+          \                  loss='sparse_categorical_crossentropy',\n           \
+          \       metrics=['accuracy'])\n\n    tensorboard_callback = tf.keras.callbacks.TensorBoard(log_dir=log_dir)\n\
+          \    model.fit(x_train, y_train, epochs=1, batch_size=batch_size, callbacks=[tensorboard_callback])\n\
+          \n    # \uCD5C\uC885 accuracy \uCD9C\uB825 (Katib\uC774 objectiveMetric\uC73C\
+          \uB85C \uD65C\uC6A9)\n    _, acc = model.evaluate(x_train, y_train)\n  \
+          \  print(f\"accuracy={acc}\")\n\n"
+        image: tensorflow/tensorflow:2.13.0-gpu
+        resources:
+          cpuLimit: 4.0
+          cpuRequest: 2.0
+          memoryLimit: 8.589934592
+          memoryRequest: 4.294967296
+pipelineInfo:
+  name: mnist-training-pipeline
+root:
+  dag:
+    tasks:
+      train-op:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-op
+        inputs:
+          parameters:
+            batch_size:
+              componentInputParameter: batch_size
+            learning_rate:
+              componentInputParameter: learning_rate
+        taskInfo:
+          name: train-op
+  inputDefinitions:
+    parameters:
+      batch_size:
+        defaultValue: 32.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      learning_rate:
+        defaultValue: 0.001
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.7.0
